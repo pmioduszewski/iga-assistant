@@ -20,10 +20,14 @@ prerequisites:
     check: file(~/.local/share/iga-email/credentials)
     guide: docs/setup-oauth.md
     severity: error
+  - name: jev-gateway-key
+    description: Default classifier is Jev (typesafe-ai/jev on the Vercel AI Gateway). Key in IGA_JEV_GATEWAY_KEY, ~/Iga/.env, or the macOS Keychain service iga-jev-gateway. Without it triage falls back to claude-cli and reports a warning.
+    check: cmd(python3)
+    severity: warning
   - name: claude-cli
-    description: Local `claude` CLI for headless classifier subprocess calls
+    description: Local `claude` CLI, the classifier fallback when Jev is unavailable (and the classifier with IGA_PROVIDER=claude-cli)
     check: cmd(claude)
-    severity: error
+    severity: warning
   - name: pnpm
     description: Package manager — engine ships with pnpm-lock.yaml
     check: cmd(pnpm)
@@ -81,7 +85,7 @@ status: shipped
 
 # Iga Email Engine
 
-Direct Gmail API engine (googleapis npm). Pre-filter rules + Sonnet classifier + real Gmail `batchModify` + filter management + label color sync. CLI surface (`iga-mail`) and MCP surface (`iga-email`).
+Direct Gmail API engine (googleapis npm). Pre-filter rules + Jev classifier (Claude fallback) with an importance gate + real Gmail `batchModify` + filter management + label color sync. CLI surface (`iga-mail`) and MCP surface (`iga-email`).
 
 ## Purpose
 
@@ -90,17 +94,41 @@ The user runs several Gmail accounts (e.g. work, personal, business). Triaging t
 ## Architecture
 
 ```
-listUnread (googleapis)             pre-filter rules
+listSince(watermark) (googleapis)   pre-filter rules
        ↓                            (rules/email/{accounts,taxonomy}.md)
-   GmailMessage[]  ────►   matched → decision: pre-filter
+   GmailMessage[]  ────►   matched → decision: pre-filter (label fixed)
                           unmatched ↓
-                          claude -p --model claude-sonnet-4-6
-                          (batches of 15, ≤3k tokens, zod-validated)
+                          Jev, one structured call per message (engine/jev_call.py):
+                          intent, project, importance, action, due
+                          (pre-filter hits: importance, action, due only)
+                          Jev unreachable → "⚠️ Jev unavailable (<why>)" + claude -p
                                     ↓
-                          decision: llm OR fallback
+                          decision: llm OR fallback; importance high → never archived
                                     ↓
                           batchApplyLabels (real Gmail batchModify, ≤1000 ids/call)
+                                    ↓
+                          watermark advances (applied runs only)
 ```
+
+## Importance and watermark
+
+- **Importance** (`src/importance.ts`): every message is judged high, normal or
+  low by what it asks of the owner (read, decide, pay, sign, reply, book,
+  collect) and what missing it would cost, never by sender or category. An
+  automated notice that a document waits in a portal is high. High messages are
+  never auto-archived and are listed in the report's `important` array with a
+  one-line `action` and an optional `due` (YYYY-MM-DD), for the briefing to turn
+  into tasks (see "Important mail" in `community_rules/daily_commands.md`).
+- **Watermark** (`src/watermark.ts`): per account, the newest processed
+  message, stored in `~/.local/share/iga-email/watermarks.json`
+  (`IGA_EMAIL_WATERMARK_FILE` overrides). Each run lists the inbox since it,
+  read or unread, oldest first, up to `--max` (default 100); the rest waits for
+  the next run (`watermarks[].remaining`). Only applied runs move it. The first
+  run of an account looks back `IGA_EMAIL_FIRST_LOOKBACK_DAYS` (default 3).
+  `--no-watermark` / `sinceWatermark: false` restores the newest-unread page.
+- **Provider**: `IGA_PROVIDER` unset or `jev` uses Jev; `claude-cli` skips it.
+  Jev failures never fail the run: they fall back to Claude and
+  add the warning line to `warnings`.
 
 ## Capture surface
 

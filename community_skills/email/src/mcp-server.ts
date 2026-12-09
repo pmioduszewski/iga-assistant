@@ -10,7 +10,7 @@ import { z } from "zod";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 
-import { triage as runTriage, type TriageReport } from "./triage.js";
+import { triage as runTriage, WATERMARK_MAX_RESULTS, type TriageReport } from "./triage.js";
 import { ensureLabelsImpl, getGmailClient } from "./google/gmail-client.js";
 import type {
   CanonicalLabelSpec,
@@ -69,6 +69,9 @@ function slimReport(report: TriageReport): unknown {
       source: d.source,
       archive: d.archive,
       extras: d.extras,
+      importance: d.importance ?? null,
+      action: d.action ?? null,
+      due: d.due ?? null,
     })),
   };
 }
@@ -83,6 +86,7 @@ export interface TriageInput {
   runHooks?: boolean;
   model?: string;
   thinking?: ThinkingLevel;
+  sinceWatermark?: boolean;
 }
 
 export async function handleTriage(input: TriageInput): Promise<ToolResult> {
@@ -97,9 +101,11 @@ export async function handleTriage(input: TriageInput): Promise<ToolResult> {
       );
     }
   }
+  const sinceWatermark = input.sinceWatermark ?? true;
   const opts: TriageOptions = {
     accounts: input.account ?? [],
-    maxResults: input.maxResults ?? 25,
+    maxResults: input.maxResults ?? (sinceWatermark ? WATERMARK_MAX_RESULTS : 25),
+    sinceWatermark,
     dryRun: input.dryRun ?? true,
     runHooks: input.runHooks ?? false,
     batchSize: input.batchSize ?? 15,
@@ -529,7 +535,7 @@ export async function buildServer(): Promise<McpServer> {
     },
     {
       instructions:
-        "Iga Email triage engine — pre-filter + Sonnet classifier + Gmail batch labeling + hooks",
+        "Iga Email triage engine: pre-filter + Jev classifier (Claude fallback) with importance + Gmail batch labeling + hooks",
     },
   );
 
@@ -537,7 +543,9 @@ export async function buildServer(): Promise<McpServer> {
     "triage",
     {
       description:
-        "Classify unread inbox messages (pre-filter + LLM) and optionally apply Gmail labels. Defaults to dryRun=true. Pass dryRun=false to mutate.",
+        "Classify inbox mail received since the last applied run (per-account watermark, read or unread, oldest first) and optionally apply Gmail labels. " +
+        "Every message gets importance high/normal/low; `important` lists the high ones with a one-line action and due date: turn each into a task until handled. " +
+        "`warnings` lists degraded steps (e.g. Jev unavailable) to surface as-is. Defaults to dryRun=true (watermark does not move). Pass dryRun=false to mutate.",
       inputSchema: {
         account: z.array(z.string()).optional().describe("Account aliases to limit (omit = all)"),
         maxResults: z.number().int().positive().optional(),
@@ -546,6 +554,7 @@ export async function buildServer(): Promise<McpServer> {
         runHooks: z.boolean().optional(),
         model: z.string().optional(),
         thinking: z.enum(THINKING_VALUES).optional(),
+        sinceWatermark: z.boolean().optional().describe("Default true. false = legacy newest-unread page only"),
       },
     },
     async (args) => handleTriage(args as TriageInput),

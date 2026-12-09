@@ -133,5 +133,10 @@
       "internalDate": 1747270000000
     }
   ],
-  "umbrella": []
+  "umbrella": [],
+  "gap": [
+    {"id": "msg-gap-1", "threadId": "th-gap-1", "account": "gap", "from": "Example Weekly <news@weekly.example>", "fromEmail": "news@weekly.example", "fromDomain": "weekly.example", "subject": "Example Weekly #41", "snippet": "This week in examples", "bodyPreview": "This week in examples", "labelIds": ["INBOX"], "labelNames": ["INBOX"], "hasAttachment": false, "hasListUnsubscribe": true, "internalDate": 1764925200000},
+    {"id": "msg-gap-2", "threadId": "th-gap-2", "account": "gap", "from": "Benefits Office <noreply@benefits-office.example>", "fromEmail": "noreply@benefits-office.example", "fromDomain": "benefits-office.example", "subject": "New document waiting in your portal account", "snippet": "A new decision on your application is ready to collect. Log in to the e-services portal to read it.", "bodyPreview": "A new decision on your application is ready to collect. Log in to the e-services portal to read it.", "labelIds": ["INBOX"], "labelNames": ["INBOX"], "hasAttachment": false, "hasListUnsubscribe": false, "internalDate": 1765011600000},
+    {"id": "msg-gap-3", "threadId": "th-gap-3", "account": "gap", "from": "Example Weekly <news@weekly.example>", "fromEmail": "news@weekly.example", "fromDomain": "weekly.example", "subject": "Example Weekly #42", "snippet": "This week in examples", "bodyPreview": "This week in examples", "labelIds": ["INBOX"], "labelNames": ["INBOX"], "hasAttachment": false, "hasListUnsubscribe": true, "internalDate": 1765098000000}
+  ]
 }

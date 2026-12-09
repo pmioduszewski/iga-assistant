@@ -1,11 +1,16 @@
 /**
  * LLM classifier: batched cheap-tier calls through a swappable backend.
  *
- * Backend is chosen by IGA_PROVIDER (see iga_llm/README.md). The default,
- * `claude-cli`, spawns headless `claude -p` directly, exactly as before. Any
- * other provider (codex-cli, anthropic, openai, ollama) goes through the
- * shared `python3 -m iga_llm` entry point, so this file never learns about
- * vendors.
+ * Backend is chosen by IGA_PROVIDER. The default, `jev`, asks Jev on the
+ * Vercel AI Gateway one structured question set per message (src/jev.ts).
+ * When Jev cannot be reached the run prints `⚠️ Jev unavailable (<why>)` and
+ * falls back to headless `claude -p`. `claude-cli` uses that path directly.
+ * Any other provider (codex-cli, anthropic, openai, ollama) goes through the
+ * shared `python3 -m iga_llm` entry point (see iga_llm/README.md), so this
+ * file never learns about vendors.
+ *
+ * Every backend also returns importance (high/normal/low), a one-line action
+ * and an optional due date, judged by the same words (src/importance.ts).
  *
  * Constraints:
  *   - batch 10-20 messages per call
@@ -20,6 +25,8 @@ import { spawn } from "node:child_process";
 import { dirname, resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ClassificationArraySchema, type Classification, type GmailMessage, type TaxonomyConfig, type ThinkingLevel } from "./types.js";
+import { IMPORTANCE_CRITERIA } from "./importance.js";
+import { classifyWithJev, JevUnavailable, type JevTransport } from "./jev.js";
 
 const ROUGH_CHARS_PER_TOKEN = 4;
 const MAX_INPUT_TOKENS_PER_CALL = 3000;
@@ -27,7 +34,13 @@ const MAX_INPUT_CHARS = MAX_INPUT_TOKENS_PER_CALL * ROUGH_CHARS_PER_TOKEN;
 
 /** claude-cli alias, not a versioned id, so it does not rot on model rotation. */
 export const DEFAULT_MODEL = "sonnet";
-export const DEFAULT_PROVIDER = "claude-cli";
+export const DEFAULT_PROVIDER = "jev";
+/** The provider used when Jev is unavailable, and with IGA_PROVIDER=claude-cli. */
+export const CLAUDE_PROVIDER = "claude-cli";
+
+export function jevWarning(why: string): string {
+  return `⚠️ Jev unavailable (${why}), classified with Claude instead`;
+}
 
 const THINKING_BUDGETS: Record<Exclude<ThinkingLevel, "off">, number> = {
   low: 2000,
@@ -47,6 +60,15 @@ export interface ClassifyOptions {
   model?: string;
   /** Extended thinking level (default: off). */
   thinking?: ThinkingLevel;
+  /** Jev transport override (tests). */
+  jevTransport?: JevTransport;
+  /** Receives warnings such as the Jev fallback line. Printed to stderr as well. */
+  onWarning?: (warning: string) => void;
+  /**
+   * Whether a message still needs an intent label. False for pre-filter hits,
+   * which go to the model for importance only. Default: every message.
+   */
+  needIntent?: (m: GmailMessage) => boolean;
 }
 
 export function resolveProvider(): string {
@@ -85,6 +107,21 @@ export async function classifyBatched(
   opts: ClassifyOptions,
 ): Promise<Classification[]> {
   if (messages.length === 0) return [];
+
+  if (!opts.fake && resolveProvider() === DEFAULT_PROVIDER) {
+    try {
+      return await classifyWithJev(messages, taxonomy, {
+        ...(opts.jevTransport ? { transport: opts.jevTransport } : {}),
+        ...(opts.needIntent ? { needIntent: opts.needIntent } : {}),
+      });
+    } catch (err) {
+      const why = err instanceof JevUnavailable ? err.message : (err as Error)?.message ?? String(err);
+      const warning = jevWarning(why);
+      // eslint-disable-next-line no-console
+      console.error(warning);
+      opts.onWarning?.(warning);
+    }
+  }
 
   const batches = chunkByCount(messages, Math.max(1, Math.min(20, opts.batchSize)));
   const results: Classification[] = [];
@@ -185,12 +222,19 @@ export function buildPrompt(batch: GmailMessage[], taxonomy: TaxonomyConfig): st
     `- "Family" — family communication`,
     `- "Receipt" — invoice/receipt/payment confirmation`,
     ``,
+    `Importance, judged separately from the label and from who sent it:`,
+    `- "high": ${IMPORTANCE_CRITERIA.high}`,
+    `- "normal": ${IMPORTANCE_CRITERIA.normal}`,
+    `- "low": ${IMPORTANCE_CRITERIA.low}`,
+    ``,
     `For each message return a JSON object with:`,
     `  message_id (string), intent_label (string from list), project_label (string from list OR null),`,
-    `  confidence (number 0-1), reason (string, ≤120 chars).`,
+    `  confidence (number 0-1), reason (string, ≤120 chars),`,
+    `  importance ("high" | "normal" | "low"), action (one line: what the owner has to do, "" when nothing),`,
+    `  due (the deadline for that action as YYYY-MM-DD when the message states one, else null).`,
     ``,
     `Output ONLY a JSON array, no prose, no markdown fences. Example shape:`,
-    `[{"message_id":"...","intent_label":"Newsletter/Dev","project_label":"Acme","confidence":0.9,"reason":"..."}]`,
+    `[{"message_id":"...","intent_label":"Newsletter/Dev","project_label":"Acme","confidence":0.9,"reason":"...","importance":"low","action":"","due":null}]`,
     ``,
     `Messages to classify:`,
     ``,
@@ -255,7 +299,8 @@ function spawnWithStdin(
 /** Build the spawn for the active provider. Exported for tests. */
 export function buildInvocation(opts: ClassifyOptions): { bin: string; args: string[]; label: string; cwd?: string } {
   const timeoutMs = opts.timeoutMs ?? 60_000;
-  if (resolveProvider() === DEFAULT_PROVIDER) {
+  const provider = resolveProvider();
+  if (provider === DEFAULT_PROVIDER || provider === CLAUDE_PROVIDER) {
     const budget = thinkingBudget(resolveThinking(opts.thinking));
     const args = ["-p", "--model", resolveModel(opts.model), "--output-format", "text"];
     if (budget !== null) args.push("--max-thinking-tokens", String(budget));

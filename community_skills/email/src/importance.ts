@@ -19,7 +19,10 @@ export const IMPORTANCE_CRITERIA: Record<Importance, string> = {
   normal:
     "Worth knowing, or a small action that can wait days without a real consequence: routine " +
     "account notices, confirmations of something already done or paid, order and shipping " +
-    "updates, ongoing low-stakes conversation.",
+    "updates, ongoing low-stakes conversation. Also anything the owner set off themselves " +
+    "moments ago and acts on at once if at all: one-time sign-in codes, magic sign-in or " +
+    "verification links, alerts that confirm their own new login, device or key, reminders " +
+    "or digests of their own tasks and calendar, access requests inside their own tools.",
   low:
     "Nothing to do and nothing lost if ignored: newsletters, marketing, promotions, sales, " +
     "digests, social network notifications, automated reports.",

@@ -62,6 +62,12 @@ export interface TaxonomyConfig {
    * never declare colors don't need to construct an empty Map.
    */
   labelColors?: Map<string, LabelColorSpec>;
+  /**
+   * One-line meaning per intent label, from the "Meaning" column of
+   * `rules/email/taxonomy.md`. Given to the classifier as the label's
+   * definition. Optional: labels without one get a generic definition.
+   */
+  intentMeanings?: Map<string, string>;
 }
 
 // ---------- Gmail message shape (subset the engine cares about) ----------
@@ -85,12 +91,26 @@ export interface GmailMessage {
 
 // ---------- Classification result ----------
 
+/**
+ * How much the message needs its owner, independent of sender and category.
+ * high: they must read, decide, pay, sign, reply or collect something, and
+ * missing it costs money, legal standing, a deadline, a client or a family
+ * obligation. Never auto-archived; surfaced until handled.
+ */
+export const IMPORTANCE_LEVELS = ["high", "normal", "low"] as const;
+export type Importance = (typeof IMPORTANCE_LEVELS)[number];
+
 export const ClassificationSchema = z.object({
   message_id: z.string(),
   intent_label: z.string(),
   project_label: z.string().nullable().optional(),
   confidence: z.number().min(0).max(1),
   reason: z.string(),
+  importance: z.enum(IMPORTANCE_LEVELS).optional(),
+  /** One line: what the owner has to do. Empty when nothing. */
+  action: z.string().nullable().optional(),
+  /** Deadline for that action, YYYY-MM-DD, when the message states one. */
+  due: z.string().nullable().optional(),
 });
 
 export type Classification = z.infer<typeof ClassificationSchema>;
@@ -108,8 +128,14 @@ export interface TriageDecision {
   source: ClassificationSource;
   /** Additional one-off actions, e.g. ["star"] for accountant mail. */
   extras: string[];
-  /** Whether INBOX should be removed (day-1 auto-archive). */
+  /** Whether INBOX should be removed (day-1 auto-archive). Never true for high importance. */
   archive: boolean;
+  /** Importance judged by the model for every message, pre-filter hits included. */
+  importance?: Importance;
+  /** One line: what the owner has to do. */
+  action?: string | null;
+  /** Deadline for the action, YYYY-MM-DD. */
+  due?: string | null;
 }
 
 // ---------- Hook definition (parsed from rules/hooks/*.md) ----------
@@ -141,4 +167,11 @@ export interface TriageOptions {
   mock: boolean;                 // use mock data instead of MCP
   model?: string;                // override claude model
   thinking?: ThinkingLevel;      // extended thinking level
+  /**
+   * Process everything received since the last processed message per account
+   * (the watermark) instead of the newest unread page. Default true.
+   */
+  sinceWatermark?: boolean;
+  /** Override the watermark state file (tests). */
+  watermarkPath?: string | null;
 }

@@ -62,6 +62,30 @@ proactively, at the top, before everything else.
   section and never folded into a bulk count.
 - Keep it to one line per item so the top of the briefing stays scannable.
 
+## Important mail (every daily briefing)
+
+When the email engine is installed, its triage report decides what reaches the
+user, not a list of senders or words. Every message gets an `importance`
+(high, normal, low) from the classifier, judged by what it asks of the user and
+what missing it would cost, whoever sent it and however automated it looks.
+
+- Read the report's `important` list (the MCP `triage` result, or the newest
+  `email-triage-<date>.json` log). Triage follows a per-account watermark, so
+  the list covers everything received since the last applied run, however many
+  days ago that was. Never narrow it with a `newer_than:` window or a sender
+  filter.
+- Each item becomes a task in the task manager the same turn: label
+  `important`, priority p1, due = the item's `due` date or today, title = the
+  item's `action`. Put `mail-id: <messageId>` (with account, sender and
+  received date) in the task DESCRIPTION, never in the title, and search open
+  tasks for that id first so a message never makes two tasks.
+- Open `important` tasks that are due or overdue head every `/gm`, `/back`,
+  `/hi` and the first reply of a new session, until the user completes or drops
+  them. A high-importance message is never archived by triage.
+- Carry every line of the report's `warnings` (for example
+  `⚠️ Jev unavailable (<why>)`) into the briefing as-is. If a watermark row has
+  `remaining` > 0, say how many messages are still waiting for the next run.
+
 ## /gm
 
 Good Morning — daily wake-up briefing.
@@ -72,7 +96,7 @@ Good Morning — daily wake-up briefing.
    - Then catch up on what was said after the newest diary entry: `python3 skills/session-continuity/engine/sessions.py --list --since <that entry's time> --exclude-current` (if the entry carries only a date, use the start of the next day). A session listed there was never swept, because a day ended without `/eod` or the talk continued after it. Read those sessions and persist what is missing before briefing (`skills/session-continuity/SKILL.md`). Carry any `⚠️` line it prints into the briefing.
 3. `mempalace_search` for user identity
 4. Check calendar for today's events, and run the Time-critical alerts deviation check above (its lines go first in the briefing)
-5. Check tasks for today, highlight overdue
+5. Run Important mail above, then check tasks for today: open `important` tasks first, highlight overdue
 6. Search MemPalace for active project flags
 7. Start the response with "📅 [Day], [Month] [Date] — Good Morning"
 
@@ -85,7 +109,7 @@ Welcome Back — mid-day re-entry briefing.
 2. `mempalace_diary_read("iga", last_n=1)` — load most recent session
    - Then list today's other sessions (`python3 skills/session-continuity/engine/sessions.py --list --day <today> --exclude-current`) and search MemPalace for what they settled, so the briefing reflects the whole day and not only this conversation.
 3. Check calendar for remaining events today, and run the Time-critical alerts deviation check above (its lines go first in the briefing)
-4. Check tasks for remaining work today
+4. Run Important mail above, then check tasks for remaining work today, open `important` tasks first
 5. Start the response with "🔄 [Day], [Month] [Date] — Welcome Back"
 
 ## /eod
@@ -96,7 +120,7 @@ End of Day: wrap-up of the whole day and diary write.
 1. Review every session of the day, not only this one, for facts not yet persisted to MemPalace, and store them now. The user talks to one Iga across sessions and harnesses, so a fact said in another session today is Iga's to keep. Follow "The end-of-day sweep" in `skills/session-continuity/SKILL.md`; review this conversation from context. If the skill is missing or prints a `⚠️` line, carry it into the briefing (`⚠️ other sessions unavailable (<why>)`) and review what is reachable.
 2. Update tasks — mark completed, review remaining
 3. `mempalace_diary_write`: write the day's summary (all sessions) in AAAK format
-4. Flag anything important for tomorrow's `/iga gm`
+4. Flag anything important for tomorrow's `/iga gm`; any `important` task still open stays at the top of it
 
 ## /hi
 

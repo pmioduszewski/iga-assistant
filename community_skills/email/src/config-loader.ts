@@ -108,6 +108,7 @@ export async function loadTaxonomy(rulesDir: string = resolveRulesDir()): Promis
     autoArchive: new Set(),
     promoDomains: new Set(),
     labelColors: new Map<string, LabelColorSpec>(),
+    intentMeanings: new Map<string, string>(),
   };
 
   // Find the intent label table — first column "Label", presence of "Inbox stays?" header.
@@ -117,11 +118,14 @@ export async function loadTaxonomy(rulesDir: string = resolveRulesDir()): Promis
       const inboxIdx = header.indexOf("inbox stays?");
       const archIdx = header.indexOf("day-1 auto-archive?");
       const colorIdx = header.indexOf("color");
+      const meaningIdx = header.indexOf("meaning");
       for (let r = 1; r < t.length; r++) {
         const row = t[r]!;
         const label = stripCode(row[0] ?? "");
         if (!label) continue;
         cfg.intentLabels.push(label);
+        const meaning = meaningIdx > -1 ? (row[meaningIdx] ?? "").replace(/\*\*/g, "").trim() : "";
+        if (meaning) cfg.intentMeanings!.set(label, meaning);
         if (inboxIdx > -1 && /yes/i.test(row[inboxIdx] ?? "")) cfg.inboxStays.add(label);
         if (archIdx > -1 && /yes/i.test(row[archIdx] ?? "")) cfg.autoArchive.add(label);
         if (colorIdx > -1) {

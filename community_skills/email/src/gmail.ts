@@ -65,6 +65,27 @@ export async function listUnread(
   return client.listUnread(maxResults);
 }
 
+/**
+ * Inbox messages received after `afterMs` (read or unread), oldest first, at
+ * most `maxResults`; `more` counts the ones left for the next run.
+ */
+export async function listSince(
+  account: AccountAlias,
+  accountEmail: string,
+  afterMs: number,
+  maxResults: number,
+): Promise<{ messages: GmailMessage[]; more: number }> {
+  if (MOCK) {
+    const fx = await loadMockFixtures();
+    const all = (fx.unread[account] ?? [])
+      .filter((m) => m.internalDate > afterMs)
+      .sort((x, y) => x.internalDate - y.internalDate);
+    return { messages: all.slice(0, maxResults), more: Math.max(0, all.length - maxResults) };
+  }
+  const client = await getGmailClient(account, accountEmail);
+  return client.listInboxSince(afterMs, maxResults);
+}
+
 export async function listLabels(
   account: AccountAlias,
   accountEmail: string,

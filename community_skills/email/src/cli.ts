@@ -12,7 +12,7 @@
  * Backward compat: with no subcommand, behaves like the old `triage-mail`.
  */
 
-import { triage } from "./triage.js";
+import { triage, WATERMARK_MAX_RESULTS } from "./triage.js";
 import { ensureLabelsImpl, getGmailClient } from "./google/gmail-client.js";
 import type { CanonicalLabelSpec, EnsureLabelsResult } from "./google/gmail-client.js";
 import { loadConfig } from "./config-loader.js";
@@ -26,7 +26,9 @@ Usage:
 
 Options:
   --account <alias>     limit to one account (repeatable). e.g. work, personal, biz, umbrella
-  --max <n>             unread messages per account (default: 25)
+  --max <n>             messages per account per run (default: 100 since the
+                        watermark, 25 with --no-watermark)
+  --no-watermark        legacy mode: newest unread inbox page only, no watermark
   --batch-size <n>      LLM batch size, 10-20 (default: 15)
   --dry-run             classify but don't apply Gmail labels (default)
   --apply               actually apply labels via Gmail batchModify
@@ -44,7 +46,7 @@ Usage:
   iga-mail <subcommand> [options]
 
 Subcommands:
-  triage                    classify + apply labels for unread inbox
+  triage                    classify + apply labels for inbox mail since the last run
   filters list              list Gmail filters
   filters create            create a Gmail filter (see --help)
   filters delete <id...>    delete one or more Gmail filters
@@ -98,6 +100,7 @@ function parseTriageArgs(argv: string[]): ParsedTriageArgs {
   };
   let json = false;
   let help = false;
+  let maxGiven = false;
 
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -111,6 +114,10 @@ function parseTriageArgs(argv: string[]): ParsedTriageArgs {
         break;
       case "--max":
         options.maxResults = Number(argv[++i]);
+        maxGiven = true;
+        break;
+      case "--no-watermark":
+        options.sinceWatermark = false;
         break;
       case "--batch-size":
         options.batchSize = Number(argv[++i]);
@@ -149,6 +156,7 @@ function parseTriageArgs(argv: string[]): ParsedTriageArgs {
     }
   }
 
+  if (!maxGiven && options.sinceWatermark !== false) options.maxResults = WATERMARK_MAX_RESULTS;
   return { options, json, help };
 }
 
@@ -453,6 +461,15 @@ async function cmdTriage(argv: string[]): Promise<void> {
     lines.push(`  missing labels: ${report.missingLabels
       .map((m) => `${m.account}/${m.name}`).join(", ")}`);
   }
+  lines.push(`  important:        ${report.important.length}`);
+  for (const it of report.important) {
+    lines.push(`    ! ${it.account} | ${it.action}${it.due ? ` (due ${it.due})` : ""}`);
+  }
+  for (const w of report.watermarks) {
+    lines.push(`  ${w.account}: ${w.processed} since ${w.since}${w.firstRun ? " (first run)" : ""}` +
+      `${w.remaining ? `, ${w.remaining} left for the next run` : ""}${w.advanced ? ", watermark moved" : ""}`);
+  }
+  for (const w of report.warnings) lines.push(`  ${w}`);
   process.stderr.write(lines.join("\n") + "\n");
 
   if (parsed.json && !previewEmitted) {
@@ -475,12 +492,15 @@ function slimReport(report: import("./triage.js").TriageReport) {
       source: d.source,
       archive: d.archive,
       extras: d.extras,
+      importance: d.importance ?? null,
+      action: d.action ?? null,
+      due: d.due ?? null,
     })),
   };
 }
 
 const TRIAGE_FLAG_TOKENS = new Set([
-  "--account", "--max", "--batch-size", "--dry-run", "--apply", "--run-hooks",
+  "--account", "--max", "--no-watermark", "--batch-size", "--dry-run", "--apply", "--run-hooks",
   "--mock", "--json", "--model", "--thinking", "-h", "--help",
 ]);
 

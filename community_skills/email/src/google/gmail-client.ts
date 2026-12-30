@@ -107,6 +107,38 @@ export class GmailClient {
     return this.listByQuery(query, maxResults);
   }
 
+  /**
+   * Inbox messages received after `afterMs`, read or unread, oldest first.
+   * Lists every matching id (up to `scanCap`), then fetches metadata for the
+   * oldest `maxResults`, so a backlog is worked through over several runs
+   * instead of skipping its older part. `more` counts what is left.
+   */
+  async listInboxSince(
+    afterMs: number,
+    maxResults: number,
+    scanCap = 500,
+  ): Promise<{ messages: GmailMessage[]; more: number }> {
+    // `after:` takes epoch seconds; one second of slack, exact filter by the caller.
+    const q = `in:inbox after:${Math.max(0, Math.floor(afterMs / 1000) - 1)}`;
+    return this.call(async (gmail) => {
+      const ids: string[] = [];
+      let pageToken: string | undefined;
+      do {
+        const res = await gmail.users.messages.list({
+          userId: "me", q, maxResults: 100, ...(pageToken ? { pageToken } : {}),
+        });
+        for (const m of res.data.messages ?? []) if (m.id) ids.push(m.id);
+        pageToken = res.data.nextPageToken ?? undefined;
+      } while (pageToken && ids.length < scanCap);
+      // The list is newest first: take the oldest end.
+      const oldestFirst = ids.reverse();
+      const pick = oldestFirst.slice(0, maxResults);
+      const messages = await this.fetchMetadata(gmail, pick);
+      messages.sort((x, y) => x.internalDate - y.internalDate);
+      return { messages, more: Math.max(0, oldestFirst.length - pick.length) };
+    });
+  }
+
   private async listByQuery(q: string, maxResults: number): Promise<GmailMessage[]> {
     return this.call(async (gmail) => {
       const listRes = await gmail.users.messages.list({
@@ -115,34 +147,36 @@ export class GmailClient {
         maxResults,
       });
       const stubs = listRes.data.messages ?? [];
-      if (stubs.length === 0) return [];
-
-      const out: GmailMessage[] = new Array(stubs.length);
-      let cursor = 0;
-      const workers: Promise<void>[] = [];
-      const total = stubs.length;
-      const account = this.account;
-
-      const worker = async (): Promise<void> => {
-        while (true) {
-          const idx = cursor++;
-          if (idx >= total) return;
-          const id = stubs[idx]!.id!;
-          const res = await gmail.users.messages.get({
-            userId: "me",
-            id,
-            format: "metadata",
-            metadataHeaders: METADATA_HEADERS,
-          });
-          out[idx] = shapeMetadataMessage(account, res.data);
-        }
-      };
-      for (let i = 0; i < Math.min(GET_CONCURRENCY, total); i++) {
-        workers.push(worker());
-      }
-      await Promise.all(workers);
-      return out;
+      return this.fetchMetadata(gmail, stubs.map((s) => s.id!).filter(Boolean));
     });
+  }
+
+  private async fetchMetadata(gmail: gmail_v1.Gmail, ids: string[]): Promise<GmailMessage[]> {
+    if (ids.length === 0) return [];
+    const out: GmailMessage[] = new Array(ids.length);
+    let cursor = 0;
+    const workers: Promise<void>[] = [];
+    const total = ids.length;
+    const account = this.account;
+
+    const worker = async (): Promise<void> => {
+      while (true) {
+        const idx = cursor++;
+        if (idx >= total) return;
+        const res = await gmail.users.messages.get({
+          userId: "me",
+          id: ids[idx]!,
+          format: "metadata",
+          metadataHeaders: METADATA_HEADERS,
+        });
+        out[idx] = shapeMetadataMessage(account, res.data);
+      }
+    };
+    for (let i = 0; i < Math.min(GET_CONCURRENCY, total); i++) {
+      workers.push(worker());
+    }
+    await Promise.all(workers);
+    return out;
   }
 
   async listLabels(): Promise<GmailLabelSummary[]> {

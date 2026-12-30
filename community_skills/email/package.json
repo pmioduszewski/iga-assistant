@@ -2,7 +2,7 @@
   "name": "@iga/email",
   "version": "0.1.0",
   "private": true,
-  "description": "Iga email triage engine — pre-filter + Sonnet classifier + Gmail label applier + hook dispatcher",
+  "description": "Iga email triage engine: pre-filter + Jev classifier with importance (Claude fallback) + Gmail label applier + hook dispatcher",
   "type": "module",
   "bin": {
     "iga-mail": "./bin/iga-mail.js",
